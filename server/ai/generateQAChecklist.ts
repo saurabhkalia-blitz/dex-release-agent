@@ -1,11 +1,13 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getClient, MODEL, parseJsonResponse } from "../anthropic";
+import { resolveDiff } from "./analyzeDiff";
 
 export type GenerateQAChecklistInput = {
   bugTitle: string;
   bugDescription?: string;
   chain: "blackhole" | "supernova";
-  diff: string;
+  diff?: string;
+  branchName?: string;
   rootCause?: string;
 };
 
@@ -23,14 +25,22 @@ the concrete tokens, chains, network states, or wallets in play.
 Output MUST be a single JSON object: { "items": string[] }.`;
 
 function buildUserPrompt(input: GenerateQAChecklistInput): string {
+  const diff = resolveDiff({
+    chain: input.chain,
+    bugTitle: input.bugTitle,
+    bugDescription: input.bugDescription,
+    branchName: input.branchName,
+    diff: input.diff,
+  });
   return [
     `Chain: ${input.chain}`,
     `Bug: ${input.bugTitle}`,
+    input.branchName ? `Fix branch: ${input.branchName}` : "",
     input.bugDescription ? `Description: ${input.bugDescription}` : "",
     input.rootCause ? `Root cause: ${input.rootCause}` : "",
     "Diff:",
     "```diff",
-    input.diff,
+    diff,
     "```",
     "Return JSON.",
   ]

@@ -33,6 +33,11 @@ export type AIAnalysis = {
     language: string;
     code: string;
   };
+  qaChecklist?: string[];
+  prDescription?: {
+    title: string;
+    body: string;
+  };
 };
 
 export type Bug = {
@@ -46,6 +51,7 @@ export type Bug = {
   branchName?: string;
   openedAt: string; // ISO
   slackThreadTs?: string;
+  slackChannel?: string;
   description?: string;
   diff?: string;
   analysis?: AIAnalysis;

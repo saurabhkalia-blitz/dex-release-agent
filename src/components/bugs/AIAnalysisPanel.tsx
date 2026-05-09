@@ -65,6 +65,28 @@ export function AIAnalysisPanel({ analysis, analyzing, error }: Props) {
               <code>{analysis.suggestedFix.code}</code>
             </pre>
           </Block>
+
+          {analysis.qaChecklist && analysis.qaChecklist.length > 0 && (
+            <Block title={`QA checklist (${analysis.qaChecklist.length})`}>
+              <ul className="space-y-1.5 text-sm text-ink-100">
+                {analysis.qaChecklist.map((item, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                    <span className="leading-relaxed">{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </Block>
+          )}
+
+          {analysis.prDescription && (
+            <Block title="Draft PR description">
+              <p className="mb-2 text-sm text-ink-200">{analysis.prDescription.title}</p>
+              <pre className="overflow-auto rounded-md border border-ink-600 bg-ink-900 p-3 font-mono text-xs text-ink-100">
+                <code>{analysis.prDescription.body}</code>
+              </pre>
+            </Block>
+          )}
         </div>
       )}
     </section>

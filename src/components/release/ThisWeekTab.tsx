@@ -90,6 +90,16 @@ export function ThisWeekTab() {
         />
       )}
 
+      {releaseItems.length === 0 && (
+        <div className="rounded-xl border border-dashed border-ink-600 bg-ink-800/40 px-6 py-12 text-center">
+          <div className="text-sm text-ink-300">No activity this week yet</div>
+          <p className="mt-1 text-xs text-ink-500">
+            Post a bug, feature, or fix in your Slack channel — it'll land
+            here automatically.
+          </p>
+        </div>
+      )}
+
       <Section title="Shipped / merged" items={grouped.shipped} onRemove={removeReleaseItem} />
       <Section title="In QA" items={grouped.inQa} onRemove={removeReleaseItem} />
       <Section title="In progress" items={grouped.inProgress} onRemove={removeReleaseItem} />

@@ -1,5 +1,9 @@
-import pkg from "@slack/bolt";
+import { App, LogLevel } from "@slack/bolt";
 import { classifyMessage } from "../ai/classifyMessage";
+import {
+  heuristicClassify,
+  shouldFallback,
+} from "../ai/heuristicClassify";
 import { compileReleaseNotes } from "../ai/compileReleaseNotes";
 import {
   addReleaseItem,
@@ -15,8 +19,13 @@ import {
   formatPortingPrompt,
   formatWeeklyPortingSummary,
 } from "./formatters";
+import {
+  allListeningChannelIds,
+  isTestMode,
+  releaseChannelId,
+  resolveChannel,
+} from "./channels";
 
-const { App } = pkg;
 type SlackApp = InstanceType<typeof App>;
 
 let _app: SlackApp | null = null;
@@ -37,6 +46,7 @@ export function getSlackApp(): SlackApp | null {
     signingSecret,
     appToken,
     socketMode: Boolean(appToken),
+    logLevel: LogLevel.INFO,
   });
   wireHandlers(_app);
   return _app;
@@ -48,25 +58,61 @@ function mintBugId(): string {
 }
 
 function wireHandlers(app: SlackApp): void {
+  // Catch-all: log the type of every incoming event so we can see what the
+  // Slack app is (and isn't) forwarding. Drop once intake is stable.
+  app.use(async ({ payload, next, logger }: any) => {
+    const type = (payload as { type?: string })?.type ?? "unknown";
+    logger.info(`[event] ${type}`);
+    await next();
+  });
+
   // ---------------------------------------------------------------------
   // Passive accumulation — classify every message in the bugs channel and
   // append to the This Week list if it's a bug / feature / fix with high
   // confidence. Noise is silently dropped.
   // ---------------------------------------------------------------------
-  app.message(async ({ message, client, logger }) => {
+  app.message(async ({ message, client, logger }: any) => {
     // Only top-level channel messages; ignore edits, bot messages, threads
     // (threads get handled separately by the intake flow below).
-    if (message.subtype) return;
+    if (message.subtype) {
+      logger.debug(`[msg] skipped subtype=${message.subtype}`);
+      return;
+    }
     if (!("user" in message) || !message.user) return;
     if (!("text" in message) || !message.text) return;
-    if (message.channel !== process.env.SLACK_BUGS_CHANNEL) return;
+
+    const ctx = resolveChannel(message.channel);
+    if (!ctx) {
+      logger.info(
+        `[msg] received in channel ${message.channel} — not in routing map, ignored. Listening: ${allListeningChannelIds().join(",") || "<none>"}`,
+      );
+      return;
+    }
+    logger.info(
+      `[msg] ingesting from ${ctx.role} (${message.channel}): "${message.text.slice(0, 80)}"`,
+    );
+
+    // Chain: prefer the channel mapping; fall back to Claude's guess for the
+    // test sandbox (where one channel can simulate either chain).
+    const pickChain = (guess: "blackhole" | "supernova" | "unknown") =>
+      ctx.chain ?? (guess === "unknown" ? "blackhole" : guess);
 
     try {
-      const classified = await classifyMessage({
+      const classifyInput = {
         text: message.text,
         author: message.user,
-        channel: "bugs",
-      });
+        channel: ctx.role,
+      };
+      let classified;
+      try {
+        classified = await classifyMessage(classifyInput);
+      } catch (err) {
+        if (!shouldFallback(err)) throw err;
+        logger.warn(
+          `[classify] Claude unavailable (${err instanceof Error ? err.message.slice(0, 120) : err}) — using heuristic`,
+        );
+        classified = heuristicClassify(classifyInput);
+      }
 
       if (classified.category === "noise" || classified.confidence < 0.55) {
         logger.debug(
@@ -77,13 +123,11 @@ function wireHandlers(app: SlackApp): void {
 
       if (classified.category === "bug" && classified.bug) {
         const bugId = mintBugId();
+        const chain = pickChain(classified.bug.chainGuess);
         await upsertBug({
           id: bugId,
           title: classified.bug.title,
-          chain:
-            classified.bug.chainGuess === "unknown"
-              ? "blackhole"
-              : classified.bug.chainGuess,
+          chain,
           status: "open",
           reporter: message.user,
           slackThreadTs: message.ts,
@@ -99,10 +143,7 @@ function wireHandlers(app: SlackApp): void {
           id: `rel-${bugId}`,
           title: `${bugId} — ${classified.bug.title}`,
           type: "bug",
-          chain:
-            classified.bug.chainGuess === "unknown"
-              ? "blackhole"
-              : classified.bug.chainGuess,
+          chain,
           status: "in-progress",
           bugId,
           slackTs: message.ts,
@@ -121,7 +162,7 @@ function wireHandlers(app: SlackApp): void {
           id: `rel-${message.ts}`,
           title: classified.releaseTitle,
           type: classified.category === "feature" ? "feature" : "bug",
-          chain: "blackhole",
+          chain: pickChain("unknown"),
           status: classified.category === "fix" ? "merged" : "in-progress",
           slackTs: message.ts,
           slackChannel: message.channel,
@@ -137,7 +178,7 @@ function wireHandlers(app: SlackApp): void {
   // ---------------------------------------------------------------------
   // Porting claim — reaction to the porting prompt message.
   // ---------------------------------------------------------------------
-  app.event("reaction_added", async ({ event, client, logger }) => {
+  app.event("reaction_added", async ({ event, client, logger }: any) => {
     if (event.reaction !== "white_check_mark") return;
     if (event.item.type !== "message") return;
     const channel = event.item.channel;
@@ -161,7 +202,7 @@ function wireHandlers(app: SlackApp): void {
   // ---------------------------------------------------------------------
   // Slash command: /bug-autopilot release — on-demand release list.
   // ---------------------------------------------------------------------
-  app.command("/bug-autopilot", async ({ command, ack, respond }) => {
+  app.command("/bug-autopilot", async ({ command, ack, respond }: any) => {
     await ack();
     const sub = (command.text || "").trim().split(/\s+/)[0];
     if (sub === "release") {
@@ -206,7 +247,7 @@ export async function postPortingNudgesIfDue(): Promise<void> {
   for (const s of stale) {
     if (s.claimSlackTs) continue;
     const res = await app.client.chat.postMessage({
-      channel: process.env.SLACK_BUGS_CHANNEL!,
+      channel: releaseChannelId()!,
       text: formatPortingPrompt({ bugId: s.bugId, title: s.title }),
     });
     if (res.ts) {
@@ -238,7 +279,7 @@ export async function postWeeklyPortingSummaryIfMondayMorning(
     .filter((p) => p.snStatus === "claimed" || p.snStatus === "in-progress")
     .map((p) => ({ bugId: p.bugId, title: p.title, assignee: p.assignee }));
   await app.client.chat.postMessage({
-    channel: process.env.SLACK_BUGS_CHANNEL!,
+    channel: releaseChannelId()!,
     text: formatWeeklyPortingSummary({ unclaimed, inProgress }),
   });
 }
@@ -263,7 +304,7 @@ export async function postWeeklyReleaseListIfWednesdayMorning(
     })),
   });
   await app.client.chat.postMessage({
-    channel: process.env.SLACK_BUGS_CHANNEL!,
+    channel: releaseChannelId()!,
     text: notes.markdown,
   });
 }
@@ -273,6 +314,12 @@ export async function postWeeklyReleaseListIfWednesdayMorning(
 export async function postReleaseListNow(): Promise<{ ok: true; ts?: string }> {
   const app = getSlackApp();
   if (!app) throw new Error("Slack not configured");
+  const channel = releaseChannelId();
+  if (!channel) {
+    throw new Error(
+      "No release channel configured — set SLACK_CHANNEL_RELEASES, SLACK_CHANNEL_TEST, or a chain channel.",
+    );
+  }
   const db = await getDb();
   const notes = await compileReleaseNotes({
     weekOf: weekOfMondayISO(),
@@ -285,10 +332,28 @@ export async function postReleaseListNow(): Promise<{ ok: true; ts?: string }> {
     })),
   });
   const res = await app.client.chat.postMessage({
-    channel: process.env.SLACK_BUGS_CHANNEL!,
+    channel,
     text: notes.markdown,
   });
   return { ok: true, ts: res.ts };
+}
+
+export function getSlackRuntimeInfo(): {
+  configured: boolean;
+  mode: "test" | "prod" | "off";
+  listening: string[];
+  releaseChannel?: string;
+} {
+  const configured = Boolean(
+    process.env.SLACK_BOT_TOKEN && process.env.SLACK_SIGNING_SECRET,
+  );
+  if (!configured) return { configured: false, mode: "off", listening: [] };
+  return {
+    configured,
+    mode: isTestMode() ? "test" : "prod",
+    listening: allListeningChannelIds(),
+    releaseChannel: releaseChannelId(),
+  };
 }
 
 export async function markBhFixedViaApi(
@@ -296,4 +361,39 @@ export async function markBhFixedViaApi(
   title: string,
 ): Promise<void> {
   await markBhFixed(bugId, title);
+}
+
+export async function markFixReadyViaApi(input: {
+  bugId: string;
+  title: string;
+  channel?: string;
+  threadTs?: string;
+}): Promise<{ ok: true; posted: boolean; ts?: string }> {
+  const db = await getDb();
+  const existing = db.bugs.find((b) => b.id === input.bugId);
+  if (existing) {
+    await upsertBug({
+      ...existing,
+      status: "fix-ready",
+    });
+  }
+
+  await markBhFixed(input.bugId, input.title);
+
+  const app = getSlackApp();
+  if (!app) return { ok: true, posted: false };
+
+  const channel = input.channel || releaseChannelId();
+  if (!channel) return { ok: true, posted: false };
+
+  const res = await app.client.chat.postMessage({
+    channel,
+    thread_ts: input.threadTs,
+    text: [
+      `*${input.bugId}* marked *fix-ready* :white_check_mark:`,
+      `> ${input.title}`,
+      "QA can pick this up for verification.",
+    ].join("\n"),
+  });
+  return { ok: true, posted: true, ts: res.ts };
 }

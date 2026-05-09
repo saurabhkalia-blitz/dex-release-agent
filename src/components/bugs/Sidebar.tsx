@@ -73,8 +73,10 @@ export function Sidebar({ bugs, selectedId, onSelect }: Props) {
 
       <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-4">
         {filtered.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-ink-400">
-            No bugs match.
+          <div className="px-3 py-8 text-center text-xs text-ink-400">
+            {bugs.length === 0
+              ? "Waiting for Slack messages…"
+              : "No bugs match your filter."}
           </div>
         ) : (
           filtered.map((bug) => (

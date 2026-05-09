@@ -4,7 +4,8 @@ export type GenerateQAChecklistInput = {
   bugTitle: string;
   bugDescription?: string;
   chain: Chain;
-  diff: string;
+  diff?: string;
+  branchName?: string;
   rootCause?: string;
 };
 

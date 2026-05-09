@@ -5,7 +5,8 @@ export type GeneratePRInput = {
   bugTitle: string;
   bugDescription?: string;
   chain: Chain;
-  diff: string;
+  diff?: string;
+  branchName?: string;
   rootCause?: string;
   qaTestSummary?: string;
 };

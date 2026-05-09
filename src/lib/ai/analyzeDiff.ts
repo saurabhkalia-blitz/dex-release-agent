@@ -1,7 +1,8 @@
 import type { AIAnalysis, Chain } from "@/types/bug";
 
 export type AnalyzeDiffInput = {
-  diff: string;
+  diff?: string;
+  branchName?: string;
   chain: Chain;
   bugTitle: string;
   bugDescription?: string;

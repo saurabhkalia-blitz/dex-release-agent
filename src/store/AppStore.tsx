@@ -2,8 +2,10 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useReducer,
+  useRef,
   type ReactNode,
 } from "react";
 import type { Bug } from "@/types/bug";
@@ -12,19 +14,20 @@ import type {
   PortingItem,
   ReleaseItem,
 } from "@/types/release";
-import { mockBugs } from "@/data/mockBugs";
-import { mockReleaseItems } from "@/data/mockReleaseItems";
-import { mockPorting } from "@/data/mockPorting";
-import { mockPRQueue } from "@/data/mockPRQueue";
+import { fetchWireState, type WireState } from "@/lib/fetchState";
 
 type State = {
   bugs: Bug[];
   releaseItems: ReleaseItem[];
   porting: PortingItem[];
   prQueue: PRQueueItem[];
+  hydrated: boolean;
+  lastError: string | null;
 };
 
 type Action =
+  | { type: "hydrate"; data: WireState }
+  | { type: "hydrate/error"; message: string }
   | { type: "bug/update"; id: string; patch: Partial<Bug> }
   | { type: "release/add"; item: ReleaseItem }
   | { type: "release/update"; id: string; patch: Partial<ReleaseItem> }
@@ -33,14 +36,44 @@ type Action =
   | { type: "porting/advance"; bugId: string; snStatus: PortingItem["snStatus"] };
 
 const initialState: State = {
-  bugs: mockBugs,
-  releaseItems: mockReleaseItems,
-  porting: mockPorting,
-  prQueue: mockPRQueue,
+  bugs: [],
+  releaseItems: [],
+  porting: [],
+  prQueue: [],
+  hydrated: false,
+  lastError: null,
 };
+
+// Merge server bugs with existing client state, preserving client-only fields
+// (diff textarea, Claude analysis) keyed by id.
+function mergeBugs(incoming: Bug[], existing: Bug[]): Bug[] {
+  const byId = new Map(existing.map((b) => [b.id, b]));
+  return incoming.map((server) => {
+    const prior = byId.get(server.id);
+    if (!prior) return server;
+    return {
+      ...server,
+      diff: prior.diff ?? server.diff,
+      analysis: prior.analysis ?? server.analysis,
+      stage: prior.stage ?? server.stage,
+    };
+  });
+}
 
 function reducer(state: State, action: Action): State {
   switch (action.type) {
+    case "hydrate":
+      return {
+        ...state,
+        bugs: mergeBugs(action.data.bugs, state.bugs),
+        releaseItems: action.data.releaseItems,
+        porting: action.data.porting,
+        prQueue: action.data.prQueue,
+        hydrated: true,
+        lastError: null,
+      };
+    case "hydrate/error":
+      return { ...state, lastError: action.message };
     case "bug/update":
       return {
         ...state,
@@ -95,12 +128,36 @@ type StoreValue = State & {
   removeReleaseItem: (id: string) => void;
   claimPorting: (bugId: string, assignee: string) => void;
   advancePorting: (bugId: string, snStatus: PortingItem["snStatus"]) => void;
+  refetch: () => Promise<void>;
 };
 
 const StoreContext = createContext<StoreValue | null>(null);
 
+const POLL_INTERVAL_MS = 4000;
+
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
+  const pollRef = useRef<number | null>(null);
+
+  const refetch = useCallback(async () => {
+    try {
+      const data = await fetchWireState();
+      dispatch({ type: "hydrate", data });
+    } catch (e) {
+      dispatch({
+        type: "hydrate/error",
+        message: e instanceof Error ? e.message : "fetch failed",
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    refetch();
+    pollRef.current = window.setInterval(refetch, POLL_INTERVAL_MS);
+    return () => {
+      if (pollRef.current !== null) window.clearInterval(pollRef.current);
+    };
+  }, [refetch]);
 
   const updateBug = useCallback(
     (id: string, patch: Partial<Bug>) =>
@@ -140,6 +197,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       removeReleaseItem,
       claimPorting,
       advancePorting,
+      refetch,
     }),
     [
       state,
@@ -149,6 +207,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       removeReleaseItem,
       claimPorting,
       advancePorting,
+      refetch,
     ],
   );
 

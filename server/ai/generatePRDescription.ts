@@ -1,12 +1,14 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getClient, MODEL, parseJsonResponse } from "../anthropic";
+import { resolveDiff } from "./analyzeDiff";
 
 export type GeneratePRInput = {
   bugId: string;
   bugTitle: string;
   bugDescription?: string;
   chain: "blackhole" | "supernova";
-  diff: string;
+  diff?: string;
+  branchName?: string;
   rootCause?: string;
   qaTestSummary?: string;
 };
@@ -32,16 +34,24 @@ Do not include boilerplate or generic "this PR fixes the bug" sentences.
 Output MUST be a single JSON object: { "title": string, "body": string }.`;
 
 function buildUserPrompt(input: GeneratePRInput): string {
+  const diff = resolveDiff({
+    chain: input.chain,
+    bugTitle: input.bugTitle,
+    bugDescription: input.bugDescription,
+    branchName: input.branchName,
+    diff: input.diff,
+  });
   return [
     `Bug ID: ${input.bugId}`,
     `Bug title: ${input.bugTitle}`,
     `Chain: ${input.chain}`,
+    input.branchName ? `Fix branch: ${input.branchName}` : "",
     input.bugDescription ? `Description: ${input.bugDescription}` : "",
     input.rootCause ? `Root cause: ${input.rootCause}` : "",
     input.qaTestSummary ? `QA testing:\n${input.qaTestSummary}` : "",
     "Diff:",
     "```diff",
-    input.diff,
+    diff,
     "```",
     "Return JSON.",
   ]

@@ -9,8 +9,11 @@ import {
   type CompileReleaseNotesInput,
 } from "./ai/compileReleaseNotes";
 import { detectPortCandidate } from "./ai/detectPortCandidate";
+import { readWireState } from "./state";
 import {
   getSlackApp,
+  getSlackRuntimeInfo,
+  markFixReadyViaApi,
   postPortingNudgesIfDue,
   postReleaseListNow,
   postWeeklyPortingSummaryIfMondayMorning,
@@ -40,6 +43,15 @@ const routes: Record<string, Handler> = {
   "/api/detect-port-candidate": (b) =>
     detectPortCandidate(b as Parameters<typeof detectPortCandidate>[0]),
   "/api/slack/send-release-list": async () => postReleaseListNow(),
+  "/api/bugs/mark-fix-ready": async (b) =>
+    markFixReadyViaApi(
+      b as {
+        bugId: string;
+        title: string;
+        channel?: string;
+        threadTs?: string;
+      },
+    ),
 };
 
 async function readJson(req: http.IncomingMessage): Promise<unknown> {
@@ -54,12 +66,23 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("content-type", "application/json");
 
   if (req.method === "GET" && url === "/api/health") {
-    res.end(
-      JSON.stringify({
-        ok: true,
-        slackConfigured: Boolean(process.env.SLACK_BOT_TOKEN),
-      }),
-    );
+    res.end(JSON.stringify({ ok: true, slack: getSlackRuntimeInfo() }));
+    return;
+  }
+
+  if (req.method === "GET" && url === "/api/state") {
+    try {
+      const state = await readWireState();
+      res.end(JSON.stringify(state));
+    } catch (err) {
+      console.error("[/api/state]", err);
+      res.statusCode = 500;
+      res.end(
+        JSON.stringify({
+          error: err instanceof Error ? err.message : "unknown error",
+        }),
+      );
+    }
     return;
   }
 
@@ -99,8 +122,15 @@ async function main() {
     // when an app token is provided (Socket Mode) — HTTP events mode should
     // reuse the same server via an Express adapter, which we'll add later.
     if (process.env.SLACK_APP_TOKEN) {
-      await slackApp.start();
-      console.log("[slack] Bolt app running in Socket Mode.");
+      try {
+        await slackApp.start();
+        console.log("[slack] Bolt app running in Socket Mode.");
+      } catch (err) {
+        console.error(
+          "[slack] Socket Mode failed to start; continuing without Slack.",
+          err,
+        );
+      }
     } else {
       console.log(
         "[slack] Bolt configured but no SLACK_APP_TOKEN — set one for Socket Mode dev, or wire HTTP events next.",

@@ -1,6 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-export const MODEL = "claude-sonnet-4-20250514";
+const DEFAULT_MODEL = "claude-3-5-sonnet-latest";
+export const MODEL =
+  process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_MODEL;
 
 let _client: Anthropic | null = null;
 

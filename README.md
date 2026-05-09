@@ -23,7 +23,7 @@ the manual grind from the bug lifecycle across **Blackhole** (Avalanche) and
 ## Setup
 
 ```bash
-cp .env.example .env     # fill in ANTHROPIC_API_KEY + SLACK_* vars
+cp .env.example .env     # fill in ANTHROPIC_API_KEY (+ optional ANTHROPIC_MODEL) + SLACK_* vars
 npm install
 npm run dev:all          # Vite on :5173, API on :3001
 ```
