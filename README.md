@@ -1,5 +1,9 @@
 # Bug Autopilot
 
+<img width="3456" height="1926" alt="image" src="https://github.com/user-attachments/assets/4941a3e0-de96-44e6-bbfc-bff323f7ec28" />
+
+<img width="2534" height="1970" alt="image" src="https://github.com/user-attachments/assets/ae564283-f67c-4d51-942a-0d42036fe5f0" />
+
 Internal tooling for the DEX team: a **React dashboard** plus a **Slack bot** that automates the bug lifecycle across **Blackhole** (Avalanche) and **Supernova** (Ethereum). Claude powers diff analysis, QA checklists, PR drafts, release notes, and message classification—all **proxied through a small Node API** so API keys never ship to the browser.
 
 ---
